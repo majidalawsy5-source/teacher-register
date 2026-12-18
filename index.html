@@ -805,7 +805,23 @@ function recordParentVisit(studentId){let found=null;for(const s of state.stages
 function showParentVisits(studentId){let st=null;for(const s of state.stages)for(const c of s.classes){const x=c.students.find(y=>y.id===studentId);if(x){st=x;break}if(st)break}if(!st)return;const arr=st.parentVisits||[];confirmModal('سجل حضور ولي الأمر',`<div style="display:grid;gap:7px">${arr.length?arr.slice().reverse().map((x,i)=>`<div class="data-item"><b>حضور ${arabicDigits(i+1)}</b> — ${fmtDate(x.date)}${x.time?` — ${esc(x.time)}`:''}<br>${x.contactName?`صاحب الرقم: ${esc(x.contactName)}<br>`:''}${x.phone?`الهاتف: ${esc(x.phone)}<br>`:''}${x.note?`الملاحظة: ${esc(x.note)}`:''}</div>`).join(''):'لا توجد سجلات.'}</div>`,[{text:'إغلاق',kind:'soft'}])}
 
 function addEventFromRow(studentId,type){const st=activeClass().students.find(s=>s.id===studentId);if(!st)return;st.events[type]=st.events[type]||[];st.events[type].push(todayISO());if(type==='unprepared'&&st.events[type].length>=2)alert(`تنبيه: هذا الطالب لديه ${arabicDigits(st.events[type].length)} علامات ❎ غير محضر.`);save();render()}
-function showEvents(studentId,type){const st=activeClass().students.find(s=>s.id===studentId);const arr=st?.events?.[type]||[];confirmModal(eventLabel(type),`<div style="display:grid;gap:7px">${arr.length?arr.map((d,i)=>`<div class="data-item"><b>${eventLabel(type)} ${arabicDigits(i+1)}</b>${fmtDate(d)}</div>`).join(''):'لا توجد سجلات.'}</div>`,[{text:'إغلاق',kind:'soft'}])}
+function dailyUndoUnprepared(st,d){
+ // التراجع عن «غير محضر» بتاريخ معيّن: حذف الصفر والملاحظة وتحديث العداد
+ const dm=st.dailyMiss;if(!dm)return;const tag='غير محضر ('+fmtDate(d)+')',keep=[];
+ (dm.marks||[]).forEach(m=>{const arr=st.dailyMarks&&st.dailyMarks[m.sem]&&st.dailyMarks[m.sem][m.key],i=arr?arr.findIndex(x=>x.id===m.id&&x.date===d):-1;if(i>=0){arr.splice(i,1);dailyRefreshAverage(st,m.sem,m.key)}else keep.push(m)});
+ dailyRemoveNote(st,tag);dm.marks=keep;dm.notes=(dm.notes||[]).filter(t=>t!==tag);dm.n=keep.length;if(dm.n<=0)delete st.dailyMiss;else dm.first=dm.n===1}
+function showEvents(studentId,type){
+ const c=activeClass(),st=c.students.find(s=>s.id===studentId),arr=((st&&st.events&&st.events[type])||[]).slice();
+ const rows=arr.length?arr.map((d,i)=>`<div class="data-item" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><div><b>${eventLabel(type)} ${arabicDigits(i+1)}</b>${fmtDate(d)}</div><button type="button" class="btn red" data-ev-del="${i}" style="padding:8px 12px;min-width:84px">🗑️ حذف</button></div>`).join(''):'لا توجد سجلات.';
+ confirmModal(eventLabel(type)+(st?' — '+st.name:''),`<div style="display:grid;gap:8px">${rows}</div>`,[{text:'إغلاق',kind:'soft'}]);
+ document.querySelectorAll('#modalBack [data-ev-del]').forEach(b=>b.onclick=async()=>{
+  const i=+b.dataset.evDel,d=arr[i];if(!st||d==null)return;
+  const msg=type==='absent'?`حذف الغياب بتاريخ ${fmtDate(d)} للطالب ${st.name}؟ (سيُحتسب حاضراً بذلك اليوم)`:`حذف ${eventLabel(type)} بتاريخ ${fmtDate(d)} للطالب ${st.name}؟`;
+  if(!await confirmAction(msg))return;
+  const list=st.events[type],k=list.indexOf(d);if(k>=0)list.splice(k,1);
+  if(type==='absent'&&c.attendance&&c.attendance[d]&&['absent','excused'].includes(c.attendance[d][st.id])){c.attendance[d][st.id]='present';if(attendanceState.date===d&&attendanceState.values)attendanceState.values[st.id]='present'}
+  if(type==='unprepared')dailyUndoUnprepared(st,d);
+  save();toast('تم الحذف');closeModal();render();if((st.events[type]||[]).length)showEvents(studentId,type)})}
 
 function bindDaily(){const c=activeClass();if(!c||!dailyState.studentId){return}$('#dailyX')?.addEventListener('click',()=>{const st=c.students.find(s=>s.id===dailyState.studentId);if(!st)return;dailyMarkUnprepared(c,st);dailyState.completed=(dailyState.completed||[]).concat([st.id]);save();toast(st.dailyMiss.n>1?'سُجّل غير محضر ('+arabicDigits(st.dailyMiss.n)+' مرات متتالية) وأُضيف صفر':'سُجّل غير محضر وأُضيف له صفر');advanceDaily(c)});$('#dailySkip')?.addEventListener('click',()=>{const id=dailyState.studentId;if(id&&!dailyState.deferred.includes(id))dailyState.deferred.push(id);advanceDaily(c,false)});$('#dailyNext')?.addEventListener('click',()=>{const st=c.students.find(s=>s.id===dailyState.studentId);const inp=$('#dailyScore');const v=parseGrade(inp.value);if(v==null){alert('أدخل درجة من ٠ إلى ١٠٠.');return}const sem=dailyState.field<4?'f1':'f2',key=(dailyState.field===0||dailyState.field===6)?'oral1':'oral2';dailyBeforeAnswer(st,v);saveDailyMark(st,sem,key,v);save();advanceDaily(c,false)});
  $('#dailyScore')?.addEventListener('input',e=>{const raw=westernDigits(e.target.value).replace(/[^0-9]/g,'').slice(0,3);e.target.value=arabicDigits(raw)})}
